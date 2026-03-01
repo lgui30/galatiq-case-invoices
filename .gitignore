@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.DS_Store
+progress.txt
+prd.json
+prd-design.json
