@@ -1,115 +1,171 @@
-# Galatiq Case: Invoice Processing Automation
+# Acme Corp Invoice Processing System
 
-## Background
+**Multi-agent AI pipeline that automates invoice processing** — from messy PDFs to validated payments — using LangGraph, Grok/GPT (with offline fallback), and Streamlit.
 
-Acme Corp is a PE-backed manufacturing firm losing **$2M/year** on manual invoice processing. Invoices arrive via email as PDFs in messy formats with frequent errors. Staff manually extract data, validate against a legacy inventory database (inconsistent), obtain VP approval (via email chains), and process payment (via a banking API).
+Built for a PE-backed manufacturing firm losing $2M/year on manual invoice processing: 30% error rate, 5-day delays, zero audit trail.
 
-**Current pain points:**
-- 30% error rate
-- 5-day processing delays
-- Frustrated stakeholders
+## Architecture
 
-## Objective
+```mermaid
+graph LR
+    A[📄 Invoice File] --> B[read_file]
+    B --> C[ingest]
+    C -->|retry| C
+    C -->|parse failure| G[reject]
+    C --> D[validate]
+    D -->|HARD_FAIL| G
+    D --> E[approve]
+    E -->|REJECTED| G
+    E --> F[pay]
+    F --> H[✅ APPROVED]
+    G --> I[❌ REJECTED]
 
-Build a **multi-agent system** that automates the end-to-end invoice processing workflow. The system must run as a working prototype — not just designs or slides.
-
-## Workflow
-
-The system should handle four stages:
-
-1. **Ingestion** — Extract structured data from invoice documents (PDFs, text files). Fields include: Vendor, Amount, Items (with quantities), and Due Date. Expect unstructured text, typos, missing data, and potentially fraudulent entries.
-
-2. **Validation** — Verify extracted data against a mock inventory database (SQLite). Flag mismatches such as quantity exceeding available stock or items not found in inventory.
-
-3. **Approval** — Simulate VP-level review with rule-based decision-making (e.g., invoices over $10K require additional scrutiny). The agent should reason through approval/rejection with a reflection or critique loop.
-
-4. **Payment** — If approved, call a mock payment function. If rejected, log the rejection with reasoning.
-
-## Technical Requirements
-
-- **LLM Integration**: Use xAI's Grok as the core reasoning engine (via the xAI API at https://grok.x.ai). Other models are acceptable if you don't have an API key.
-- **Multi-Agent Orchestration**: Use a framework such as LangGraph, CrewAI, AutoGen, or a custom solution.
-- **Agent Capabilities**: Function calling / tool use, structured outputs, and self-correction loops.
-- **Runtime**: Assume no internet for external APIs — simulate everything locally.
-- **Tech Stack**: Python (preferred), with libraries like `langchain`, `crewai`, `autogen`, `pdfplumber`, `PyMuPDF`, etc. Run locally — no cloud deployment.
-
-## Provided Resources
-
-### Mock Invoice Data
-
-Sample invoices are provided in the `data/invoices/` directory in various formats (PDF, CSV, JSON, TXT). Use these as inputs for testing. The data intentionally includes a mix of clean entries and problematic ones — identifying and handling issues is part of the challenge.
-
-### Mock Inventory Database (Required Setup)
-
-Before running the system, you **must** create a local SQLite database that the validation agent will check invoices against. The sample invoices in `data/invoices/` reference specific items and quantities — your database needs to contain matching inventory records so the validation stage can flag mismatches, out-of-stock items, and unknown products.
-
-Below is a starter schema and seed data that covers the core items referenced across the provided invoices:
-
-```python
-import sqlite3
-
-conn = sqlite3.connect('inventory.db')  # Persist to file so all agents can access it
-cursor = conn.cursor()
-
-cursor.execute('CREATE TABLE IF NOT EXISTS inventory (item TEXT PRIMARY KEY, stock INTEGER)')
-cursor.execute("""
-    INSERT INTO inventory VALUES
-    ('WidgetA', 15),
-    ('WidgetB', 10),
-    ('GadgetX', 5),
-    ('FakeItem', 0)
-""")
-conn.commit()
+    style B fill:#e3f2fd
+    style C fill:#fff3e0
+    style D fill:#fce4ec
+    style E fill:#f3e5f5
+    style F fill:#e8f5e9
+    style G fill:#ffcdd2
 ```
 
-**Why this matters:** The sample invoices are designed to test your validation logic against this database. For example:
+| Stage | Type | Description |
+|-------|------|-------------|
+| **read_file** | Deterministic | Reads file, detects format (TXT/JSON/CSV/XML/PDF) |
+| **ingest** | LLM + Deterministic | Dispatches to format-specific parser; LLM for unstructured text |
+| **validate** | Deterministic | Inventory checks, stock aggregation, arithmetic, currency |
+| **approve** | LLM + Deterministic | Fraud heuristics → 3-round LLM reflection (Prosecute → Defend → Judge) |
+| **pay / reject** | Deterministic | Mock payment execution or structured rejection logging |
 
-| Scenario | Invoice | What should happen |
-|---|---|---|
-| Normal order within stock | INV-1001, INV-1004, INV-1006 | Items found, quantities valid — passes validation |
-| Quantity exceeds stock | INV-1002 (requests 20× GadgetX, only 5 in stock) | Flagged as stock mismatch |
-| Fraudulent / zero-stock item | INV-1003 (references FakeItem, 0 stock) | Flagged as out of stock or suspicious |
-| Item not in database at all | INV-1008 (SuperGizmo, MegaSprocket), INV-1016 (WidgetC) | Flagged as unknown item |
-| Invalid data | INV-1009 (negative quantity) | Flagged as data integrity issue |
-
-You may extend the seed data with additional items or columns (e.g., unit price, category) to support richer validation — the above is the minimum needed to exercise the provided test invoices. If you want your system to also validate pricing or vendor information, consider adding tables for those as well.
-
-### Mock Payment API
-
-```python
-def mock_payment(vendor, amount):
-    print(f"Paid {amount} to {vendor}")
-    return {"status": "success"}
-```
-
-### Grok API Setup
-
-```python
-from xai import Grok
-
-client = Grok(api_key="your_key")
-response = client.chat.completions.create(
-    model="grok-3",
-    messages=[{"role": "user", "content": "Reason about this..."}]
-)
-```
-
-## Running the System
-
-The system should be executable from the command line:
+## Quick Start
 
 ```bash
-python main.py --invoice_path=data/invoices/invoice1.txt
+# Clone and setup
+git clone <repo-url>
+cd galatiq-case-invoices
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# Set API key — copy .env.example and fill in your keys
+cp .env.example .env
+# Then edit .env with your real keys (Grok preferred, OpenAI fallback)
+# ⚠️  NEVER commit real API keys to version control.
+#
+# Optional offline mode:
+# If no API keys are set, the system uses a built-in LocalMockLLM
+# so txt/pdf flows can still run end-to-end without internet access.
+
+# Run single invoice
+python3 main.py --invoice_path=data/invoices/invoice_1001.txt
+
+# Run batch (all 17 invoices)
+python3 main.py --batch=data/invoices/
+
+# Reset duplicate tracking for a clean demo run
+python3 main.py --batch=data/invoices/ --reset-duplicates
+
+# JSON output
+python3 main.py --batch=data/invoices/ --format=json
+
+# Launch Streamlit dashboard
+streamlit run app.py
+
+# Run tests
+pytest tests/ -v
+
+# If your global pytest plugins conflict with local pins:
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest tests/ -v
 ```
 
-Output should include structured logs and results.
+## Design Decisions
 
-## Evaluation Criteria
+### Why LangGraph (not CrewAI/AutoGen)?
 
-- **Functionality** — Does the system work end-to-end?
-- **Code Quality** — Clean, testable, well-structured code with error handling and observability
-- **Agentic Sophistication** — LLM integration, multi-agent flow, tool use, self-correction loops
-- **Shipping Mindset** — Valuable MVP delivered under ambiguity; scope ruthlessly cut where needed
-- **Presentation** — Clear translation of technical decisions to business impact
-- **Above/Beyond** - Have you made it your own? Implemented additional features that make the solution feel great? Expanded assumptions? Added to test cases?
-- **UI/UX** - Users will understand and enjoy using this system.
+LangGraph gives us a **StateGraph with conditional edges** — the graph IS the orchestration. No supervisor agent overhead, no multi-turn chat complexity. Each node is a pure function that reads state and returns a partial update. Conditional edge functions handle routing (retry on parse failure, reject on HARD_FAIL, etc.). This maps perfectly to a pipeline where the routing logic is deterministic but the processing may involve LLM calls.
+
+### Why no supervisor agent?
+
+Supervisor agents add latency, token cost, and a failure mode (the supervisor itself can hallucinate routing decisions). Our pipeline has a fixed, well-defined flow with clear branching conditions. Conditional edges in LangGraph handle this natively — it's simpler, faster, and more predictable.
+
+### Why 3-round reflection (Prosecute → Defend → Judge)?
+
+A single LLM call for approval tends to either rubber-stamp everything or reject everything based on minor concerns. The adversarial structure forces thorough consideration:
+1. **Prosecute**: Finds every possible reason to reject (data integrity, vendor risk, policy violations)
+2. **Defend**: Argues for legitimate business need, vendor relationships, proportionality
+3. **Judge**: Weighs both sides with binding rules (currency mismatch → reject, clean invoice → approve)
+
+Post-LLM deterministic overrides ensure correctness for unambiguous cases while preserving the LLM reasoning for audit.
+
+### Why stock_exceeded = HARD_FAIL?
+
+You can't ship what you don't have. Stock exceeded isn't a "maybe" — it's a physical constraint. Making it a WARNING would let invoices through to approval where an LLM might decide to approve them anyway, leading to fulfillment failures downstream. HARD_FAIL stops the pipeline immediately.
+
+### Why deterministic overrides after LLM reflection?
+
+LLMs can be inconsistent — the same invoice might be approved in one run and rejected in the next. For clear-cut cases (zero flags = approve, currency mismatch = reject, arithmetic discrepancy ≤$500 = approve), deterministic rules override the LLM while preserving its reasoning for the audit trail.
+
+## Invoice Test Matrix
+
+All 17 test invoices (16 unique + 1 revised) produce correct results:
+
+| Invoice | Format | Expected | Key Challenge |
+|---------|--------|----------|---------------|
+| INV-1001 | TXT | ✅ APPROVED | Clean happy path |
+| INV-1002 | TXT | ❌ REJECTED (validation) | GadgetX qty 20 > stock 5 |
+| INV-1003 | TXT | ❌ REJECTED (approval) | Fraud: "Fraudster LLC", URGENT, >$50K — auto-reject |
+| INV-1004 | JSON | ✅ APPROVED | Clean structured JSON |
+| INV-1004_R1 | JSON | ✅ APPROVED | Revision — flags duplicate, still approves |
+| INV-1005 | JSON | ❌ REJECTED (validation) | GadgetX qty 8 > stock 5 |
+| INV-1006 | CSV | ✅ APPROVED | Key-value CSV format |
+| INV-1007 | CSV | ❌ REJECTED (validation) | WidgetA 20>15, WidgetB 15>10 |
+| INV-1008 | TXT | ❌ REJECTED (validation) | SuperGizmo, MegaSprocket not in DB |
+| INV-1009 | JSON | ❌ REJECTED (validation) | Negative qty, empty vendor |
+| INV-1010 | TXT | ✅ APPROVED | Aggregate WidgetA (8+4=12) < 15 stock |
+| INV-1011 | TXT | ✅ APPROVED | Clean text from PDF companion |
+| INV-1012 | TXT | ✅ APPROVED | OCR artifacts ("2O26" → "2026", "Widget A" → "WidgetA") |
+| INV-1013 | JSON | ❌ REJECTED (validation) | Aggregate stock exceeded + $50 math error |
+| INV-1014 | XML | ❌ REJECTED (approval) | EUR currency mismatch |
+| INV-1015 | CSV | ✅ APPROVED | Tabular CSV, all within stock |
+| INV-1016 | JSON | ❌ REJECTED (validation) | WidgetC not in inventory |
+
+## Testing
+
+```bash
+# Full suite
+pytest tests/ -v
+
+# Unit tests only
+pytest tests/ -v --ignore=tests/test_integration.py
+
+# Integration tests (all 17 invoices parameterized)
+pytest tests/test_integration.py -v
+```
+
+**Test coverage includes:**
+- Parsers: JSON, CSV (key-value + tabular), XML, LLM-text
+- Normalizer: OCR cleanup (O→0), date formats, item names, invoice numbers
+- Inventory: exact match, fuzzy match (threshold 0.9), unknown items
+- Arithmetic: discrepancy detection, $50 catch, tax computation
+- Fraud heuristics: vendor keywords, urgency markers, unparseable dates, high value
+- Approval: auto-reject, 3-round reflection, deterministic overrides
+- Integration: all 17 invoices end-to-end with mocked LLM
+
+## Business Impact
+
+| Metric | Before | After |
+|--------|--------|-------|
+| Error rate | 30% | Automated detection of all test traps |
+| Processing time | 5 days | Seconds (batch of 17 invoices) |
+| Approval bottleneck | Email chains to VP | Automated 3-round reflection with audit trail |
+| Visibility | None | Streamlit dashboard with real-time status |
+| Fraud detection | Manual | Deterministic heuristics catch known patterns |
+| Audit trail | None | Full pipeline logging per invoice |
+
+## Future Work
+
+- **Stronger OCR extraction**: improve fallback parsing quality for noisy scanned PDFs
+- **Stock deduction**: Decrement inventory after approved payment
+- **LangSmith tracing**: Production observability for LLM calls
+- **Human-in-the-loop**: Streamlit approval workflow for NEEDS_REVIEW decisions
+- **Webhook notifications**: Alert stakeholders on rejection or high-risk approvals
+- **Historical analytics**: Track approval rates, vendor patterns, seasonal trends
